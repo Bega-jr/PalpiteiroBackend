@@ -36,7 +36,7 @@ def converter_alternativa(d):
         raise ValueError('Resposta alternativa não é um objeto JSON')
     # Exigir campos essenciais. Não preencher dados financeiros ausentes com zeros.
     obrigatorios = ('concurso', 'data', 'dezenas', 'premiacoes',
-                    'valorArrecadado', 'estimativaPremio', 'localGanhadores', 'acumulou')
+                    'valorArrecadado', 'localGanhadores', 'acumulou')
     ausentes = [k for k in obrigatorios if k not in d or d[k] is None]
     if ausentes:
         raise ValueError(f'API alternativa incompleta: {ausentes}')
@@ -51,7 +51,7 @@ def converter_alternativa(d):
             'listaDezenas': d['dezenas'], 'listaRateioPremio': rateios,
             'valorArrecadado': d['valorArrecadado'],
             'acumulado': d['acumulou'],
-            'valorEstimadoProximoConcurso': d['estimativaPremio'],
+            'valorEstimadoProximoConcurso': d.get('estimativaPremio'),
             'listaMunicipioUFGanhadores': d['localGanhadores']}
 
 
@@ -73,7 +73,7 @@ def validar(d, numero=None):
     for x in rateios:
         if x.get('numeroDeGanhadores') is None or x.get('valorPremio') is None:
             raise ValueError(f'Rateio sem valores no concurso {n}')
-    for campo in ('valorArrecadado', 'acumulado', 'valorEstimadoProximoConcurso', 'listaMunicipioUFGanhadores'):
+    for campo in ('valorArrecadado', 'acumulado', 'listaMunicipioUFGanhadores'):
         if campo not in d or d[campo] is None:
             raise ValueError(f'Campo obrigatório ausente: {campo}')
     if not isinstance(d['listaMunicipioUFGanhadores'], list):
