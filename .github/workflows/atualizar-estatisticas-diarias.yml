@@ -2,29 +2,18 @@ name: Pipeline Lotofácil 2026 - IA Evolutiva v19.2
 
 on:
   schedule:
-    
     - cron: "0 03 * * *"
-
   workflow_dispatch:
 
-
-# ==================================================
-# CONCORRÊNCIA
-# ==================================================
 concurrency:
   group: lotofacil-production
   cancel-in-progress: false
 
-
 jobs:
-
   pipeline-lotofacil:
-
     runs-on: ubuntu-latest
-
     strategy:
       fail-fast: false
-
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
@@ -32,26 +21,17 @@ jobs:
       HTTPX_HTTP_VERSIONS: "http/1.1"
 
     steps:
-
-      # ==================================================
       # CHECKOUT
-      # ==================================================
       - name: Checkout
         uses: actions/checkout@v7
 
-
-      # ==================================================
       # PYTHON
-      # ==================================================
       - name: Setup Python
         uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
-
-      # ==================================================
       # CACHE PIP
-      # ==================================================
       - name: Cache pip
         uses: actions/cache@v6
         with:
@@ -60,79 +40,84 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pip-
 
-
-      # ==================================================
       # DEPENDÊNCIAS SISTEMA
-      # ==================================================
       - name: Install system deps
         run: |
           sudo apt-get update
           sudo apt-get install -y jq
 
-
-      # ==================================================
       # DEPENDÊNCIAS PYTHON
-      # ==================================================
       - name: Install deps
         run: |
           pip install --upgrade pip
           pip install -r requirements.txt
 
-
-      # ==================================================
       # HEALTHCHECK PIPELINE
-      # ==================================================
       - name: Runtime analytics
         run: |
-
           echo "=========================="
           echo "RUNTIME ANALYTICS"
           echo "=========================="
-
           date
-
           echo ""
           echo "MEMÓRIA:"
           free -m
-
           echo ""
           echo "DISCO:"
           df -h
 
-
-      # ==================================================
       # VALIDAÇÃO INTEGRIDADE
-      # ==================================================
       - name: Validar integridade pipeline
         run: |
           python -m scripts.validar_integridade_pipeline
 
+      # DIAGNÓSTICO API CAIXA (NÃO BLOQUEANTE)
+      - name: Diagnosticar acesso API Caixa
+        run: |
+          python - <<'PY'
+          import requests
 
-      # ==================================================
-      # ETAPA 1
-      # RESULTADOS OFICIAIS
-      # ==================================================
+          url = "https://servicebus2.caixa.gov.br/portaldeloterias/api/lotofacil"
+          headers = {
+              "User-Agent": (
+                  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                  "AppleWebKit/537.36 (KHTML, like Gecko) "
+                  "Chrome/120.0.0.0 Safari/537.36"
+              ),
+              "Accept": "application/json, text/plain, */*",
+              "Accept-Language": "pt-BR,pt;q=0.9",
+              "Referer": "https://loterias.caixa.gov.br/",
+          }
+          print("DIAGNÓSTICO API CAIXA")
+          try:
+              resposta = requests.get(url, headers=headers, timeout=30)
+              print("HTTP:", resposta.status_code)
+              print("Content-Type:", resposta.headers.get("Content-Type"))
+              if resposta.status_code == 200:
+                  dados = resposta.json()
+                  print("API acessível; concurso:", dados.get("numero"))
+                  print("Data:", dados.get("dataApuracao"))
+              elif resposta.status_code == 403:
+                  print("Acesso negado (403); possível restrição à origem da requisição.")
+              else:
+                  print("Resposta inesperada:", resposta.text[:300])
+          except (requests.RequestException, ValueError) as erro:
+              print("Falha no diagnóstico:", erro)
+          PY
+
+      # ETAPA 1 - RESULTADOS OFICIAIS
       - name: Atualizar resultados oficiais
         run: |
           python scripts/atualizar_lotofacil.py
 
-
-      # ==================================================
-      # ETAPA 2
-      # CONFERÊNCIA REAL
-      # ==================================================
+      # ETAPA 2 - CONFERÊNCIA REAL
       - name: Conferir resultados reais
         run: |
-
           python scripts/conferir_resultados.py | tee saida_conferencia.txt
-
           sed -n '/==================================================/,/====================/p' \
             saida_conferencia.txt > auditoria.txt || true
 
-
-      # ==================================================
       # TELEGRAM AUDITORIA
-      # ==================================================
       - name: Telegram auditoria acertos
         if: success()
         env:
@@ -148,17 +133,14 @@ jobs:
           audit_path = Path("auditoria.txt")
           if not audit_path.exists():
               raise SystemExit("Audit file is missing.")
-
           message = audit_path.read_text(encoding="utf-8").strip()
           if "Palpite #" not in message:
               print("No processed predictions found; Telegram audit skipped.")
               raise SystemExit(0)
-
           token = os.environ.get("TG_TOKEN")
           chat_id = os.environ.get("TG_CHAT_ID")
           if not token or not chat_id:
               raise SystemExit("Telegram credentials are missing.")
-
           payload = json.dumps({"chat_id": chat_id, "text": message}).encode()
           request = urllib.request.Request(
               f"https://api.telegram.org/bot{token}/sendMessage",
@@ -173,55 +155,33 @@ jobs:
           print("Telegram audit delivered.")
           PY
 
-
-      # ==================================================
-      # ETAPA 2.1
-      # MEMÓRIA ESTRUTURAL
-      # ==================================================
+      # ETAPA 2.1 - MEMÓRIA ESTRUTURAL
       - name: Atualizar memória estrutural
         run: |
           python scripts/atualizar_memoria_resultados.py
 
-
-      # ==================================================
-      # ETAPA 2.2
-      # HUB CENTRAL AUDITORIA
-      # ==================================================
+      # ETAPA 2.2 - HUB CENTRAL AUDITORIA
       - name: Hub central auditoria
         run: |
           python scripts/hub_analytics.py
 
-
-      # ==================================================
-      # ETAPA 3
-      # PROCESSAMENTO CONTEXTUAL
-      # ==================================================
+      # ETAPA 3 - PROCESSAMENTO CONTEXTUAL
       - name: Processamento diário contextual
         run: |
           python scripts/processamento_diario_lotofacil.py
 
+      # ETAPA 4 - GERAÇÃO IA (MODO DIAGNÓSTICO DIRETO, DESATIVADO)
+      # - name: Gerar palpites IA
+      #   run: |
+      #     python scripts/gerar_palpites_diarios.py | tee saida.txt
 
-      # ==================================================
-      # ETAPA 4
-      # GERAÇÃO IA (MODO DIAGNÓSTICO DIRETO)
-      # ==================================================
-      #- name: Gerar palpites IA
-      #  run: |
-      #    python scripts/gerar_palpites_diarios.py | tee saida.txt
-
-      # ==================================================
-      # ETAPA 4.0.1
-      # META-VALIDAÇÃO FINAL (Gera a IA e salva o log textual)
-      # ==================================================
+      # ETAPA 4.0.1 - META-VALIDAÇÃO FINAL
       - name: Meta validação final
         run: |
           set -o pipefail
           python scripts/meta_validacao_final.py | tee saida.txt
 
-      # ==================================================
-      # ETAPA 4.1
-      # EXTRAÇÃO DE METADADOS PARA TELEGRAM (Lê o log do Validador Pai)
-      # ==================================================
+      # ETAPA 4.1 - EXTRAÇÃO METADADOS TELEGRAM
       - name: Extrair metadados para o Telegram
         run: |
           python - <<'PY'
@@ -230,7 +190,6 @@ jobs:
           output = Path("saida.txt").read_text(encoding="utf-8")
           start = "📲 TELEGRAM_PAYLOAD_START"
           end = "📲 TELEGRAM_PAYLOAD_END"
-
           if start not in output or end not in output:
               payload = (
                   "Nenhum payload validado foi gerado pelo pipeline.\n"
@@ -238,34 +197,23 @@ jobs:
               )
           else:
               payload = output.split(start, 1)[1].split(end, 1)[0].strip()
-
           if not payload:
               payload = "A etapa Meta validação final não gerou conteúdo para o Telegram."
-
           Path("palpites.txt").write_text(payload, encoding="utf-8")
           PY
 
-      # ==================================================
-      # ETAPA 4.2
-      # SNAPSHOT TELEMETRIA
-      # ==================================================
+      # ETAPA 4.2 - SNAPSHOT TELEMETRIA
       - name: Snapshot telemetria
         continue-on-error: true
         run: |
           python scripts/snapshot_telemetria.py
 
-      # ==================================================
-      # ETAPA 4.3
-      # AUDITORIA ESTRUTURAL
-      # ==================================================
+      # ETAPA 4.3 - AUDITORIA ESTRUTURAL
       - name: Auditoria estrutural banco
         run: |
           python scripts/auditoria_estrutural.py
 
-      # ==================================================
-      # ETAPA 4.4
-      # BACKUP ANALYTICS
-      # ==================================================
+      # ETAPA 4.4 - BACKUP ANALYTICS
       - name: Backup analytics
         run: |
           python scripts/backup_analytics.py
@@ -279,9 +227,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      # ==================================================
-      # TELEGRAM PALPITES (SUCESSO - URL CORRIGIDA)
-      # ==================================================
+      # TELEGRAM PALPITES (SUCESSO)
       - name: Telegram sucesso
         if: success()
         env:
@@ -302,7 +248,6 @@ jobs:
               raise SystemExit("Telegram credentials or validated payload are missing.")
 
           max_length = 3500
-
           def telegram_length(value):
               return len(value.encode("utf-16-le")) // 2
 
@@ -346,9 +291,7 @@ jobs:
           print(f"Telegram delivered {len(chunks)} message(s).")
           PY
 
-      # ==================================================
-      # TELEGRAM ALERTA DE ERRO (FALHA - URL CORRIGIDA)
-      # ==================================================
+      # TELEGRAM ALERTA DE ERRO
       - name: Telegram erro
         if: failure()
         env:
@@ -364,7 +307,6 @@ jobs:
           chat_id = os.environ.get("TG_CHAT_ID")
           if not token or not chat_id:
               raise SystemExit("Telegram credentials are missing.")
-
           message = "🔴 Erro detectado no pipeline Lotofácil. Verifique os logs da execução no GitHub Actions."
           payload = json.dumps({"chat_id": chat_id, "text": message}).encode()
           request = urllib.request.Request(
